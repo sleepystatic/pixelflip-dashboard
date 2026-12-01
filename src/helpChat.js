@@ -34,7 +34,7 @@ export const HELP_TOPICS = [
     id: 'zero-results',
     q: 'Why did my scan find 0 listings?',
     keywords: ['0 listings', 'zero', 'no results', 'nothing found', 'no matches', 'empty scan', 'found nothing'],
-    a: 'Usually because nothing new was posted since your last scan. PixelFlip only saves listings it has not shown you before, so a quiet scan is a good sign, not a broken one. If it is always zero, widen your price range or distance, or check your excluded words are not too broad.',
+    a: 'Usually because nothing new was posted since your last scan. PixelFlip only saves listings it has not shown you before, so a quiet scan is a good sign, not a broken one. If it is always zero, widen your price range or distance, or check your include words are not too narrow and your excluded words not too broad.',
   },
   {
     id: 'search-terms',
@@ -46,7 +46,15 @@ export const HELP_TOPICS = [
     id: 'exclusions',
     q: 'How do excluded words work?',
     keywords: ['exclude', 'exclusion', 'negative keyword', 'filter out', 'block word', 'ignore word'],
-    a: 'Exclusions are per search term, not global. Excluding "case" from your Switch search will not affect your camera search, so you can be aggressive without breaking other watches.',
+    a: 'Exclusions are per search term, not global. Excluding "case" from your Switch search will not affect your camera search, so you can be aggressive without breaking other watches. They also beat include words: a listing with an excluded word is skipped even if it has an include word.',
+  },
+  {
+    // Keywords are phrases on purpose: scoring is substring-based, so a bare
+    // "include" would capture questions like "what does Pro include?".
+    id: 'includes',
+    q: 'How do include words work?',
+    keywords: ['include word', 'inclusion', 'must include', 'must have', 'must mention', 'required word', 'require a word', 'only show listings', 'positive keyword'],
+    a: 'Include words are per search term too. Add some and PixelFlip only alerts you when a listing mentions at least one of them as a whole word, so "blue" will not match "Bluetooth". Leave them empty and nothing is filtered. Exclude words still win. With description scanning on (Pro), both are checked against the description as well as the title.',
   },
   {
     id: 'plans',

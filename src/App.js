@@ -21,6 +21,9 @@ import {
   INTERVAL_LABEL,
   FAST_TERMS_BESIDES,
 } from './termIntervals';
+// Per-term include / exclude words (migration 014). Pure, covered by
+// termKeywords.test.js.
+import { addTermKeyword, removeTermKeyword } from './termKeywords';
 
 const SCANNER_PLATFORM_ORDER = ['craigslist', 'offerup', 'mercari', 'facebook'];
 
@@ -1165,6 +1168,63 @@ export default function App() {
   return <Dashboard session={session} />;
 }
 
+/**
+ * One keyword under a search term: green "+word" for an include word, red
+ * "−word" for an exclude word. Module-level (not inside Dashboard) so React
+ * keeps the same component across the dashboard's frequent re-renders.
+ */
+const TermKeywordChip = ({ kind, word, onRemove, isDark }) => {
+  const inc = kind === 'includes';
+  const c = inc
+    ? (isDark ? { bg: '#1C4532', fg: '#9AE6B4', bd: '#276749' } : { bg: '#C6F6D5', fg: '#22543D', bd: '#68D391' })
+    : (isDark ? { bg: '#4A2530', fg: '#FEB2B2', bd: '#822727' } : { bg: '#FED7D7', fg: '#822727', bd: '#FC8181' });
+  return (
+    <span
+      className="inline-flex items-center gap-1 px-2 py-0.5 text-xs font-bold"
+      style={{ background: c.bg, color: c.fg, border: `1px solid ${c.bd}` }}
+    >
+      {inc ? '+' : '−'}{word}
+      <button
+        onClick={onRemove}
+        aria-label={`Remove ${inc ? 'include word' : 'exclusion'} ${word}`}
+        style={{ fontWeight: 700, lineHeight: 1 }}
+      >✕</button>
+    </span>
+  );
+};
+
+/**
+ * The "+ include word" / "+ exclude word" box. Uncontrolled on purpose: it only
+ * hands over a word on Enter or blur, and module-level so the status poll's
+ * re-renders never remount it (which would drop a half-typed word).
+ */
+const TermKeywordInput = ({ kind, term, onAdd, isDark }) => {
+  const inc = kind === 'includes';
+  const commit = (el) => {
+    if (el.value.trim()) onAdd(el.value);
+    el.value = '';
+  };
+  return (
+    <input
+      placeholder={inc ? '+ include word' : '+ exclude word'}
+      aria-label={`${inc ? 'Include' : 'Exclude'} word for ${term}`}
+      title={inc
+        ? 'Only alert when a listing mentions at least one include word (whole words).'
+        : 'Skip any listing that mentions this word. Exclude words beat include words.'}
+      onKeyDown={(e) => { if (e.key === 'Enter') commit(e.currentTarget); }}
+      onBlur={(e) => { if (e.currentTarget.value.trim()) commit(e.currentTarget); }}
+      className="text-xs px-2 py-0.5 outline-none"
+      style={{
+        background: 'transparent',
+        color: isDark ? '#A0AEC0' : '#718096',
+        border: `1px dashed ${inc ? (isDark ? '#276749' : '#9AE6B4') : (isDark ? '#4A5568' : '#CBD5E0')}`,
+        width: 110,
+        fontFamily: 'inherit',
+      }}
+    />
+  );
+};
+
 // ==========================================
 // DASHBOARD COMPONENT
 // ==========================================
@@ -1728,7 +1788,7 @@ function Dashboard({ session }) {
         ...prev.thresholds,
         // No `priority` flag: the server derives it from the interval, and
         // sending both would be two sources of truth waiting to disagree.
-        [term]: { max, min, exclusions: [], interval: DEFAULT_TERM_INTERVAL },
+        [term]: { max, min, exclusions: [], includes: [], interval: DEFAULT_TERM_INTERVAL },
       },
     }));
     setNewSearch({ term: '', maxPrice: '', minPrice: '' });
@@ -1883,32 +1943,43 @@ function Dashboard({ session }) {
     }
   };
 
-  const addTermExclusion = (term, rawWord) => {
-    const word = (rawWord || '').trim().toLowerCase();
-    if (!word) return;
+  /**
+   * Per-term include and exclude words ('includes' / 'exclusions'). The rules
+   * live in termKeywords.js; auto-save sends them with the term, and app.py
+   * stores includes in user_includes (migration 014).
+   *
+   * The refusal message is decided from the rendered state and shown here,
+   * outside the state updater: updaters may run twice under StrictMode, which
+   * would toast twice. The updater re-derives from `prev` so a concurrent edit
+   * is never clobbered, and leaves a term that was just removed alone.
+   */
+  const addTermWord = (term, kind, rawWord) => {
+    const { error } = addTermKeyword(settings.thresholds?.[term], kind, rawWord);
+    if (error) {
+      notify(error, 'error');
+      return;
+    }
     setSettings(prev => {
-      const t = prev.thresholds?.[term] || {};
-      const current = t.exclusions || [];
-      if (current.includes(word)) return prev;
-      return {
-        ...prev,
-        thresholds: { ...prev.thresholds, [term]: { ...t, exclusions: [...current, word] } },
-      };
+      const cur = prev.thresholds?.[term];
+      if (!cur) return prev;
+      const { term: next } = addTermKeyword(cur, kind, rawWord);
+      if (next === cur) return prev;
+      return { ...prev, thresholds: { ...prev.thresholds, [term]: next } };
     });
   };
 
-  const removeTermExclusion = (term, word) => {
+  const removeTermWord = (term, kind, word) => {
     setSettings(prev => {
-      const t = prev.thresholds?.[term] || {};
-      return {
-        ...prev,
-        thresholds: {
-          ...prev.thresholds,
-          [term]: { ...t, exclusions: (t.exclusions || []).filter(w => w !== word) },
-        },
-      };
+      const cur = prev.thresholds?.[term];
+      if (!cur) return prev;
+      return { ...prev, thresholds: { ...prev.thresholds, [term]: removeTermKeyword(cur, kind, word) } };
     });
   };
+
+  const addTermExclusion = (term, rawWord) => addTermWord(term, 'exclusions', rawWord);
+  const removeTermExclusion = (term, word) => removeTermWord(term, 'exclusions', word);
+  const addTermInclude = (term, rawWord) => addTermWord(term, 'includes', rawWord);
+  const removeTermInclude = (term, word) => removeTermWord(term, 'includes', word);
 
   const removeSearchTerm = (term) => {
     setSettings(prev => {
@@ -2333,10 +2404,14 @@ function Dashboard({ session }) {
                 <SaveStatus saving={settingsSaving} dirty={settingsDirty} savedAt={settingsSavedAt} isDark={isDark} />
               </div>
 
-              <p className="text-xs mb-4" style={{ color: isDark ? '#718096' : '#A0AEC0' }}>
+              <p className="text-xs mb-1" style={{ color: isDark ? '#718096' : '#A0AEC0' }}>
                 {priorityCap > 0
                   ? `Every term has its own scan rate — up to ${priorityCap} of them can run every 5 minutes.`
                   : 'Every term has its own scan rate. Upgrade to Pro to run a few of them every 5 minutes.'}
+              </p>
+              <p className="text-xs mb-4" style={{ color: isDark ? '#718096' : '#A0AEC0' }}>
+                Include words: alert only when a listing mentions at least one. Exclude words: skip
+                any listing that mentions one. Exclude words win.
               </p>
 
               <div className="space-y-3 mb-6 max-h-80 overflow-y-auto">
@@ -2390,50 +2465,23 @@ function Dashboard({ session }) {
                       <button onClick={() => removeSearchTerm(term)} className="bg-red-500 text-white w-8 h-8 font-bold shrink-0">✕</button>
                     </div>
 
-                    {/* Exclusions live with the term they belong to, so a keyword
-                        blocked here can't silently filter a different search. */}
+                    {/* Include and exclude words live with the term they belong
+                        to, so a keyword set here can't silently filter a
+                        different search. Includes first (green, +), then
+                        excludes (red, −), each with its own add box. */}
                     <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                      {(prices.exclusions || []).map(word => (
-                        <span
-                          key={word}
-                          className="inline-flex items-center gap-1 px-2 py-0.5 text-xs font-bold"
-                          style={{
-                            background: isDark ? '#4A2530' : '#FED7D7',
-                            color: isDark ? '#FEB2B2' : '#822727',
-                            border: `1px solid ${isDark ? '#822727' : '#FC8181'}`,
-                          }}
-                        >
-                          −{word}
-                          <button
-                            onClick={() => removeTermExclusion(term, word)}
-                            aria-label={`Remove exclusion ${word}`}
-                            style={{ fontWeight: 700, lineHeight: 1 }}
-                          >✕</button>
-                        </span>
+                      {(prices.includes || []).map(word => (
+                        <TermKeywordChip key={`+${word}`} kind="includes" word={word} isDark={isDark}
+                                         onRemove={() => removeTermInclude(term, word)} />
                       ))}
-                      <input
-                        placeholder="+ exclude word"
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter') {
-                            addTermExclusion(term, e.currentTarget.value);
-                            e.currentTarget.value = '';
-                          }
-                        }}
-                        onBlur={(e) => {
-                          if (e.currentTarget.value.trim()) {
-                            addTermExclusion(term, e.currentTarget.value);
-                            e.currentTarget.value = '';
-                          }
-                        }}
-                        className="text-xs px-2 py-0.5 outline-none"
-                        style={{
-                          background: 'transparent',
-                          color: isDark ? '#A0AEC0' : '#718096',
-                          border: `1px dashed ${isDark ? '#4A5568' : '#CBD5E0'}`,
-                          width: 110,
-                          fontFamily: 'inherit',
-                        }}
-                      />
+                      <TermKeywordInput kind="includes" term={term} isDark={isDark}
+                                        onAdd={(w) => addTermInclude(term, w)} />
+                      {(prices.exclusions || []).map(word => (
+                        <TermKeywordChip key={`-${word}`} kind="exclusions" word={word} isDark={isDark}
+                                         onRemove={() => removeTermExclusion(term, word)} />
+                      ))}
+                      <TermKeywordInput kind="exclusions" term={term} isDark={isDark}
+                                        onAdd={(w) => addTermExclusion(term, w)} />
                     </div>
                   </div>
                 ))}

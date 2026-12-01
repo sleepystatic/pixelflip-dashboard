@@ -35,7 +35,7 @@ export const INTRO_STEPS = [
   {
     id: 'terms',
     target: 'terms',
-    text: "Start here — what are you hunting for? Add a term, set a min or max price (or leave blank for any price), then add exclusions like 'broken' or 'for parts' to filter out junk.",
+    text: "Start here — what are you hunting for? Add a term, set a min or max price (or leave blank for any price), then add include words a listing must mention, or exclusions like 'broken' or 'for parts' to filter out junk.",
   },
   {
     id: 'settings',
