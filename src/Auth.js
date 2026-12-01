@@ -54,9 +54,34 @@ function PasswordInput({ value, onChange, autoComplete, required = true }) {
   );
 }
 
+// The marketing site's "Start free trial" buttons link here with ?signup=1, so
+// a new visitor lands on CREATE ACCOUNT instead of the login form.
+function cameToSignUp() {
+  try {
+    return new URLSearchParams(window.location.search).get('signup') === '1';
+  } catch {
+    return false;
+  }
+}
+
 export default function Auth({ onLogin }) {
   const [loading, setLoading] = useState(false);
-  const [isSignUp, setIsSignUp] = useState(false);
+  const [isSignUp, setIsSignUp] = useState(cameToSignUp);
+
+  // Drop ?signup=1 once it has been read, so a later logout opens on the normal
+  // login form and the address bar stays clean. Other params and the hash are
+  // kept (Supabase email links use them).
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (!params.has('signup')) return;
+    params.delete('signup');
+    const qs = params.toString();
+    window.history.replaceState(
+      window.history.state,
+      '',
+      `${window.location.pathname}${qs ? `?${qs}` : ''}${window.location.hash}`,
+    );
+  }, []);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
