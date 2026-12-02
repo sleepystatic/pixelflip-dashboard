@@ -10,6 +10,41 @@ const PRIVACY_URL = process.env.REACT_APP_PRIVACY_URL || 'https://pixelflip.app/
 const REMEMBER_KEY = 'pixelflip_remember_me_v1';
 
 /**
+ * "Remember me" stores only { rememberMe: true, email }, to pre-fill the login
+ * form next time. Never the password: localStorage is readable by any script on
+ * the page and by anyone with the browser profile, and storing it gains nothing,
+ * since Supabase already persists the login session (its refresh token) itself.
+ */
+function saveRememberMe(rememberMe, email) {
+  if (rememberMe) {
+    localStorage.setItem(REMEMBER_KEY, JSON.stringify({ rememberMe: true, email }));
+  } else {
+    localStorage.removeItem(REMEMBER_KEY);
+  }
+}
+
+/**
+ * The remembered login as { email }, or null if there is none. Older builds also
+ * stored the plaintext password in this entry; an entry that still has one is
+ * rewritten without it here.
+ */
+function loadRememberMe() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(REMEMBER_KEY));
+    if (!saved || typeof saved !== 'object') return null;
+    if ('password' in saved) saveRememberMe(Boolean(saved.rememberMe), saved.email || '');
+    return saved.rememberMe ? { email: saved.email || '' } : null;
+  } catch {
+    return null; // storage blocked or a corrupt entry: start with an empty form
+  }
+}
+
+// Also run once when the app loads, logged in or not, for that cleanup: App
+// shows this screen only when there is no session, so a remembered user who
+// stays logged in would otherwise keep the old password until they log out.
+loadRememberMe();
+
+/**
  * Password field with a show/hide toggle.
  *
  * Matches the chrome of the plain inputs around it — Auth renders on a fixed
@@ -104,17 +139,11 @@ export default function Auth({ onLogin }) {
   const [signUpCode, setSignUpCode] = useState('');
 
   useEffect(() => {
-    try {
-      const raw = localStorage.getItem(REMEMBER_KEY);
-      if (!raw) return;
-      const saved = JSON.parse(raw);
-      if (saved?.rememberMe) {
-        setRememberMe(true);
-        setEmail(saved.email || '');
-        setPassword(saved.password || '');
-      }
-    } catch {
-      // ignore bad local cache
+    // Pre-fills the email only; the password field always starts empty.
+    const remembered = loadRememberMe();
+    if (remembered) {
+      setRememberMe(true);
+      setEmail(remembered.email);
     }
   }, []);
 
@@ -144,11 +173,7 @@ export default function Auth({ onLogin }) {
 
         // If email confirmation is off, Supabase might log them in immediately
         if (data.session) {
-          if (rememberMe) {
-            localStorage.setItem(REMEMBER_KEY, JSON.stringify({ rememberMe: true, email, password }));
-          } else {
-            localStorage.removeItem(REMEMBER_KEY);
-          }
+          saveRememberMe(rememberMe, email);
           onLogin(data.session);
         } else {
           setSignUpVerifyMode(true);
@@ -163,11 +188,7 @@ export default function Auth({ onLogin }) {
         });
         if (error) throw error;
         if (data.session) {
-          if (rememberMe) {
-            localStorage.setItem(REMEMBER_KEY, JSON.stringify({ rememberMe: true, email, password }));
-          } else {
-            localStorage.removeItem(REMEMBER_KEY);
-          }
+          saveRememberMe(rememberMe, email);
           onLogin(data.session);
         }
       }
@@ -193,11 +214,7 @@ export default function Auth({ onLogin }) {
       });
       if (error) throw error;
       if (data?.session) {
-        if (rememberMe) {
-          localStorage.setItem(REMEMBER_KEY, JSON.stringify({ rememberMe: true, email, password }));
-        } else {
-          localStorage.removeItem(REMEMBER_KEY);
-        }
+        saveRememberMe(rememberMe, email);
         onLogin(data.session);
         return;
       }
