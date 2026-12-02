@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { supabase } from './supabaseClient';
 import { API_URL } from './config';
 import { EyeIcon } from './icons';
+import { rememberSignupRef, signUpRefOptions } from './signupRef';
 
 const TERMS_URL = process.env.REACT_APP_TERMS_URL || 'https://pixelflip.app/terms';
 const PRIVACY_URL = process.env.REACT_APP_PRIVACY_URL || 'https://pixelflip.app/privacy';
@@ -54,33 +55,40 @@ function PasswordInput({ value, onChange, autoComplete, required = true }) {
   );
 }
 
-// The marketing site's "Start free trial" buttons link here with ?signup=1, so
-// a new visitor lands on CREATE ACCOUNT instead of the login form.
-function cameToSignUp() {
-  try {
-    return new URLSearchParams(window.location.search).get('signup') === '1';
-  } catch {
-    return false;
-  }
-}
-
-export default function Auth({ onLogin }) {
-  const [loading, setLoading] = useState(false);
-  const [isSignUp, setIsSignUp] = useState(cameToSignUp);
-
-  // Drop ?signup=1 once it has been read, so a later logout opens on the normal
-  // login form and the address bar stays clean. Other params and the hash are
-  // kept (Supabase email links use them).
-  useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    if (!params.has('signup')) return;
+// Links from pixelflip.app carry ?signup=1 (open on CREATE ACCOUNT instead of
+// the login form) and ?ref=<button> (which button it was; see signupRef.js).
+// Both are read once when the app loads, then removed from the address bar,
+// whether or not the visitor is already logged in. Other params and the hash
+// are kept (Supabase email links use them).
+let openOnSignUp = false;
+try {
+  const params = new URLSearchParams(window.location.search);
+  openOnSignUp = params.get('signup') === '1';
+  rememberSignupRef(params.get('ref'));
+  if (params.has('signup') || params.has('ref')) {
     params.delete('signup');
+    params.delete('ref');
     const qs = params.toString();
     window.history.replaceState(
       window.history.state,
       '',
       `${window.location.pathname}${qs ? `?${qs}` : ''}${window.location.hash}`,
     );
+  }
+} catch {
+  // never block the app over a URL tidy-up
+}
+// Honour ?signup=1 only for the login screen shown on arrival, not for one
+// that appears after a logout later in the visit.
+const OPEN_ON_SIGNUP_WINDOW_MS = 60 * 1000;
+
+export default function Auth({ onLogin }) {
+  const [loading, setLoading] = useState(false);
+  const [isSignUp, setIsSignUp] = useState(
+    () => openOnSignUp && performance.now() < OPEN_ON_SIGNUP_WINDOW_MS,
+  );
+  useEffect(() => {
+    openOnSignUp = false;
   }, []);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -128,6 +136,9 @@ export default function Auth({ onLogin }) {
         const { data, error } = await supabase.auth.signUp({
           email: email,
           password: password,
+          // Which landing-page button brought them, saved as user metadata
+          // `signup_ref` (see signupRef.js). Absent when there was none.
+          ...signUpRefOptions(),
         });
         if (error) throw error;
 
